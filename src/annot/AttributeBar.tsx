@@ -1,14 +1,18 @@
-// Size stepper, weight toggle and colors for a text box (or the tool defaults).
+// Size stepper, bold toggle and colors for a text box (or the tool defaults).
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Icon } from "../ui/Icon";
 import { useKeepInside } from "./floating";
-import { clampSize, COLOR_PRESETS, cssColor, hexToRgb, rgbToHex, sameColor, SIZE_PRESETS, type BoxStyle } from "./style";
+import { clampSize, SIZE_PRESETS, type BoxStyle } from "./style";
+import { Swatches } from "./Swatches";
 import { KEEP_DRAFT_ATTR } from "./useTextTool";
 
 type Props = {
   value: BoxStyle;
   onChange(patch: Partial<BoxStyle>, merge?: string): void;
   onStepSize(dir: 1 | -1): void;
+  /** is what B would act on bold: the selected characters, the next typed ones, the box, or the defaults */
+  bold: boolean;
+  onToggleBold(): void;
   onDelete?: () => void;
   /** after editing a field, give focus back (e.g. to the text being typed) */
   onDone?: () => void;
@@ -21,7 +25,7 @@ type Props = {
 /** mousedown on buttons would steal focus from the text being typed */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
-export function AttributeBar({ value, onChange, onStepSize, onDelete, onDone, listUp, className, style }: Props) {
+export function AttributeBar({ value, onChange, onStepSize, bold, onToggleBold, onDelete, onDone, listUp, className, style }: Props) {
   const ref = useKeepInside(style?.left);
   const [sizeText, setSizeText] = useState(String(value.size));
   const [listOpen, setListOpen] = useState(false);
@@ -109,33 +113,15 @@ export function AttributeBar({ value, onChange, onStepSize, onDelete, onDone, li
       </button>
       <button
         onMouseDown={keepFocus}
-        className={`weight${value.weight === "semibold" ? " active" : ""}`}
-        onClick={() => onChange({ weight: value.weight === "semibold" ? "regular" : "semibold" })}
+        className={`weight${bold ? " active" : ""}`}
+        aria-pressed={bold}
+        onClick={onToggleBold}
         title="Bold (Ctrl+B)"
       >
         B
       </button>
       <span className="sep" />
-      {COLOR_PRESETS.map((p) => (
-        <button
-          key={p.name}
-          onMouseDown={keepFocus}
-          className={`swatch${sameColor(p.color, value.color) ? " active" : ""}`}
-          style={{ background: cssColor(p.color) }}
-          title={p.name}
-          aria-label={p.name}
-          onClick={() => onChange({ color: p.color })}
-        />
-      ))}
-      <input
-        type="color"
-        className="picker"
-        title="Other color"
-        aria-label="Other color"
-        value={rgbToHex(value.color)}
-        onChange={(e) => onChange({ color: hexToRgb(e.currentTarget.value) }, "color")}
-        onBlur={() => onDone?.()}
-      />
+      <Swatches kind="text" value={value.color} onChange={(color, merge) => onChange({ color }, merge)} onSwatchMouseDown={keepFocus} onDone={onDone} />
       {onDelete && (
         <>
           <span className="sep" />

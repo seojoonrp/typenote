@@ -19,8 +19,10 @@ const BOXES = [
   { x: 60, y: 192, text: "SemiBold 18pt 한글 Wy\n둘째 줄: 똠 햏 뷁 (2)", size: 18, weight: "semibold", color: [0.05, 0.3, 0.85], tracking: -0.015 },
   { x: 60, y: 250, text: "Regular 24pt 큰 글씨 gjpqy", size: 24, weight: "regular", color: [0.85, 0.12, 0.12], tracking: -0.015 },
   { x: 60, y: 290, text: "작은 8pt 글씨 테스트 abc xyz", size: 8, weight: "regular", color: [0, 0, 0] },
+  { x: 60, y: 312, text: "섞인 굵기 Mixed 가나다 Bold 12\n둘째 줄 굵게 일부 Wy", size: 16, weight: "regular", bold: [[3, 5], [12, 15], [16, 20], [29, 34]], color: [0, 0, 0], tracking: -0.015 },
 ];
-// the first three with the Hangul letter spacing new boxes get (layout.ts HANGUL_TRACKING), the last without
+// the first three and the last with the Hangul letter spacing new boxes get (layout.ts HANGUL_TRACKING),
+// the fourth without; the last mixes Regular and SemiBold in both of its lines
 const ZOOMS = [100, 150];
 
 if (mode === "steps") {

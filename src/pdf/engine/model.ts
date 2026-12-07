@@ -1,5 +1,7 @@
 // Annotation model shared by the worker and the UI (SPEC "데이터 모델").
 
+import type { Range } from "./runs";
+
 export type RGB = [number, number, number]; // 0–1
 export type Weight = "regular" | "semibold";
 
@@ -11,7 +13,10 @@ export type TextBox = {
   y: number;
   text: string;
   size: number;
+  /** the weight of all of it, unless `bold` is there */
   weight: Weight;
+  /** only when the box mixes weights: these parts ([start, end) of `text`) are SemiBold, the rest Regular */
+  bold?: Range[];
   color: RGB;
   /** Hangul letter spacing in em, added after each Hangul glyph (absent = 0, boxes made before it existed) */
   tracking?: number;

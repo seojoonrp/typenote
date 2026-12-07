@@ -54,12 +54,12 @@ describe("caret position from a click", () => {
     const w = (s: string) => layoutText(s, f, 20, -0.03).lines[0]!.width;
     const y1 = PAD + l.lineHeight / 2;
     const y2 = PAD + l.lineHeight * 1.5;
-    expect(caretIndexAt(l, f, 20, 0, y1)).toBe(0);
-    expect(caretIndexAt(l, f, 20, PAD + w("가") * 0.4, y1)).toBe(0);
-    expect(caretIndexAt(l, f, 20, PAD + w("가") * 0.6, y1)).toBe(1);
-    expect(caretIndexAt(l, f, 20, PAD + w("가나다 A") + 1, y1)).toBe(5);
-    expect(caretIndexAt(l, f, 20, 999, y1)).toBe(6); // past the end of line 1
-    expect(caretIndexAt(l, f, 20, PAD + w("둘") + 1, y2)).toBe(7 + 1); // "가나다 AB\n" is 7 long
-    expect(caretIndexAt(l, f, 20, 0, 999)).toBe(7); // below the last line: its start
+    expect(caretIndexAt(l, 0, y1)).toBe(0);
+    expect(caretIndexAt(l, PAD + w("가") * 0.4, y1)).toBe(0);
+    expect(caretIndexAt(l, PAD + w("가") * 0.6, y1)).toBe(1);
+    expect(caretIndexAt(l, PAD + w("가나다 A") + 1, y1)).toBe(5);
+    expect(caretIndexAt(l, 999, y1)).toBe(6); // past the end of line 1
+    expect(caretIndexAt(l, PAD + w("둘") + 1, y2)).toBe(7 + 1); // "가나다 AB\n" is 7 long
+    expect(caretIndexAt(l, 0, 999)).toBe(7); // below the last line: its start
   });
 });

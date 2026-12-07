@@ -1,5 +1,4 @@
-// Selecting the page's own text with the select tool, to copy it elsewhere (Ctrl+C or the Copy
-// button). Nothing in the document changes. A drag selects characters, a double-click a word; a
+// Selecting the page's own text with the select tool, to copy it elsewhere (Ctrl+C). Nothing in the document changes. A drag selects characters, a double-click a word; a
 // click without dragging is left to the caller (it selects a highlight under the pointer).
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { PdfClient } from "../pdf/client";
@@ -34,13 +33,11 @@ export type TextSelection = ReturnType<typeof useTextSelection>;
 
 export function useTextSelection(client: PdfClient, page: number) {
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [copied, setCopied] = useState(false);
   const drag = useRef<object | null>(null);
 
   const clear = useCallback(() => {
     drag.current = null;
     setSelection(null);
-    setCopied(false);
   }, []);
 
   /**
@@ -55,7 +52,6 @@ export function useTextSelection(client: PdfClient, page: number) {
     let moved = false;
     const s = { latest: null as Pt | null, busy: false };
     drag.current = s;
-    setCopied(false);
     const request = () => {
       if (s.busy || !s.latest) return;
       const to = s.latest;
@@ -99,7 +95,6 @@ export function useTextSelection(client: PdfClient, page: number) {
   const selectWord = (at: Pt) => {
     const s = {};
     drag.current = s;
-    setCopied(false);
     void client.selectText({ page, from: at, to: at, mode: "word" }).then((quads) => {
       if (drag.current === s) setSelection(quads.length ? { page, from: at, to: at, mode: "word", quads } : null);
     });
@@ -109,7 +104,6 @@ export function useTextSelection(client: PdfClient, page: number) {
     if (!selection) return;
     const { page: p, from, to, mode } = selection;
     await writeClipboard(await client.copyText({ page: p, from, to, mode }));
-    setCopied(true);
   }, [client, selection]);
 
   // the selection belongs to its page
@@ -134,5 +128,5 @@ export function useTextSelection(client: PdfClient, page: number) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  return { selection: selection?.page === page ? selection : null, copied, press, selectWord, copy, clear };
+  return { selection: selection?.page === page ? selection : null, press, selectWord, copy, clear };
 }

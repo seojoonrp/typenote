@@ -14,12 +14,13 @@ export const SIZE_STEPS = [6, 8, 10, 12, 14, 16, 20, 24, 30, 36, 48, 72];
 export const MIN_SIZE = 4;
 export const MAX_SIZE = 200;
 
+/** the text swatches as they come; the user can change each (palette.ts) */
 export const COLOR_PRESETS: { name: string; color: RGB }[] = [
   { name: "Black", color: [0, 0, 0] },
   { name: "Blue", color: [0.05, 0.3, 0.85] },
   { name: "Red", color: [0.85, 0.12, 0.12] },
   { name: "Green", color: [0.1, 0.55, 0.2] },
-  { name: "Purple", color: [0.45, 0.15, 0.65] },
+  { name: "White", color: [1, 1, 1] },
 ];
 
 export const clampSize = (s: number) => Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(s * 10) / 10));

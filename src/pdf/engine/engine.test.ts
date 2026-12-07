@@ -9,7 +9,7 @@ import { withHangulTracking } from "./faces";
 import { fitQuadsToGlyphs, pageGlyphs } from "./glyphs";
 import { makeFaces, type FontKit } from "./fonts";
 import { appearanceStream, layoutText, locateAppFreeTexts, normalAppearance } from "./freetext";
-import { HANGUL_TRACKING } from "./layout";
+import { caretIndexAt, caretPoint, HANGUL_TRACKING, layoutBox, PAD } from "./layout";
 import { newHighlightId, type Quad, type RGB, type TextBox, type TextBoxInput } from "./model";
 import { createSubsetter } from "./subset";
 import { parseToUnicode } from "./tounicode";
@@ -419,7 +419,7 @@ describe("Hangul letter spacing", () => {
     expect(tight.lines[0]!.width).toBeCloseTo(plain.lines[0]!.width + (2 * delta * 20) / face.ttf.unitsPerEm, 6);
     expect(layoutText("ABC 123", face, 20, HANGUL_TRACKING).lines[0]!.width).toBe(layoutText("ABC 123", face, 20).lines[0]!.width);
     // TJ: an adjustment after each Hangul glyph only (plain lines keep Tj)
-    const ap = appearanceStream(layoutText("가A나\nAB", face, 20, HANGUL_TRACKING), face, 20, [0, 0, 0]);
+    const ap = appearanceStream(layoutText("가A나\nAB", face, 20, HANGUL_TRACKING), kit.faces, 20, [0, 0, 0]);
     const adj = String(Math.round((-delta / face.ttf.unitsPerEm) * 1000 * 1e4) / 1e4);
     const g = (ch: string) => face.ttf.cmap.get(ch.codePointAt(0)!)!.toString(16).toUpperCase().padStart(4, "0");
     expect(ap).toContain(`[<${g("가")}> ${adj} <${g("A")}${g("나")}> ${adj}] TJ`);
@@ -453,6 +453,79 @@ describe("Hangul letter spacing", () => {
     await ed2.putTextBox({ ...box, tracking: undefined });
     const [plain] = new PdfEditor(new mupdf.PDFDocument((await ed2.save()).bytes), loadKit).textBoxes();
     expect(plain!.tracking).toBeUndefined();
+  });
+});
+
+describe("bold parts of a box", () => {
+  // "굵게" [3, 5) and "Bold" [12, 16) are SemiBold
+  const BOX: TextBoxInput = { page: 0, x: 56, y: 200, text: "보통 굵게 보통\nAB Bold 12", size: 20, weight: "regular", bold: [[3, 5], [12, 16]], color: [0, 0, 0], tracking: HANGUL_TRACKING };
+  const hex = (face: FontKit["faces"]["regular"], s: string) => [...s].map((ch) => face.ttf.cmap.get(ch.codePointAt(0)!)!.toString(16).toUpperCase().padStart(4, "0")).join("");
+
+  it("lays each character out with its own font's advance", () => {
+    const { regular, semibold } = kit.faces;
+    const l = layoutBox(BOX, kit.faces);
+    expect(l.lines[0]!.bold).toEqual([false, false, false, true, true, false, false, false]);
+    const w = (s: string, f: typeof regular) => layoutText(s, f, 20, HANGUL_TRACKING).lines[0]!.width;
+    expect(l.lines[0]!.width).toBeCloseTo(w("보통 ", regular) + w("굵게", semibold) + w(" 보통", regular), 6);
+    expect(l.lines[1]!.width).toBeCloseTo(w("AB ", regular) + w("Bold", semibold) + w(" 12", regular), 6);
+    // the caret lands on the same boundaries
+    expect(caretPoint(l, 5).x).toBeCloseTo(PAD + w("보통 ", regular) + w("굵게", semibold), 6);
+    expect(caretPoint(l, 12).line).toBe(1);
+    expect(caretPoint(l, 12).x).toBeCloseTo(PAD + w("AB ", regular), 6);
+    expect(caretIndexAt(l, caretPoint(l, 5).x + 0.1, PAD + 1)).toBe(5);
+  });
+
+  it("switches font inside the appearance stream and lists both fonts", async () => {
+    const { regular, semibold } = kit.faces;
+    const ed = open(fixture());
+    const { box } = await ed.putTextBox(BOX);
+    const doc = new mupdf.PDFDocument((await ed.save()).bytes);
+    const annot = locateAppFreeTexts(doc)[0]!.annot;
+    const ap = normalAppearance(annot)!;
+    const content = ap.readStream().asString();
+    const tf = [...content.matchAll(/\/(P[RS]) 20 Tf/g)].map((m) => m[1]);
+    expect(tf).toEqual(["PR", "PS", "PR", "PS", "PR"]);
+    expect(content).toContain(`<${hex(semibold, "Bold")}> Tj`);
+    expect(content).toContain(`<${hex(regular, "AB ")}> Tj`);
+    expect(ap.get("Resources", "Font", "PR").isIndirect()).toBe(true);
+    expect(ap.get("Resources", "Font", "PS").isIndirect()).toBe(true);
+    expect(annot.get("DA").asString()).toContain("/PR 20 Tf");
+    // each subset holds only its own characters
+    const uni = (name: string) => [...parseToUnicode(ap.get("Resources", "Font", name, "ToUnicode").readStream().asString()).values()].sort().join("");
+    expect(uni("PS")).toBe([..."굵게Bold"].sort().join(""));
+    expect(uni("PR")).toBe([...new Set("보통 AB12")].sort().join(""));
+    // MuPDF reads the text back in order
+    const text = doc.loadPage(0).getAnnotations()[0]!.toDisplayList().toStructuredText("preserve-whitespace").asText().replace(/\n+$/, "");
+    expect(text).toBe(BOX.text);
+    // and the box reads back with its ranges
+    const [read] = new PdfEditor(doc, loadKit).textBoxes();
+    expect(read).toMatchObject({ id: box.id, text: BOX.text, weight: "regular", bold: BOX.bold });
+  });
+
+  it("stores a box that is all bold or not bold at all as one weight", async () => {
+    const ed = open(fixture());
+    const all = await ed.putTextBox({ ...BOX, text: "가나\n다라", bold: [[0, 2], [3, 5]] });
+    const none = await ed.putTextBox({ ...BOX, y: 300, text: "가나", bold: [] });
+    const doc = new mupdf.PDFDocument((await ed.save()).bytes);
+    const boxes = new PdfEditor(doc, loadKit).textBoxes();
+    const a = boxes.find((b) => b.id === all.box.id)!;
+    const n = boxes.find((b) => b.id === none.box.id)!;
+    expect([a.weight, a.bold, n.weight, n.bold]).toEqual(["semibold", undefined, "regular", undefined]);
+    const annots = locateAppFreeTexts(doc);
+    expect(annots.every((f) => f.annot.get("TypenoteBold").isNull())).toBe(true);
+    expect(annots[0]!.annot.get("DA").asString()).toContain("/PS 20 Tf");
+  });
+
+  it("making a mixed box plain again drops the ranges, in the same objects", async () => {
+    const ed = open(fixture());
+    const { box } = await ed.putTextBox(BOX);
+    const again = await ed.putTextBox({ ...box, bold: undefined, weight: "regular" });
+    expect(again.box.objNum).toBe(box.objNum);
+    const doc = new mupdf.PDFDocument((await ed.save()).bytes);
+    const annot = locateAppFreeTexts(doc)[0]!.annot;
+    expect(annot.get("TypenoteBold").isNull()).toBe(true);
+    expect(normalAppearance(annot)!.get("Resources", "Font", "PS").isNull()).toBe(true);
+    expect(normalAppearance(annot)!.readStream().asString()).not.toContain("/PS");
   });
 });
 

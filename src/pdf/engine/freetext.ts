@@ -2,10 +2,11 @@
 // Everything here edits raw PDF objects: never call PDFAnnotation setters + update() on these,
 // MuPDF would replace the appearance stream with its own (Helv/Batang, no Pretendard).
 import * as mupdf from "mupdf";
-import { WEIGHT_OF_RES, type Face } from "./faces";
-import { layoutText, PAD, splitLines, type Layout } from "./layout";
+import { RES_NAME, WEIGHT_OF_RES, type Faces } from "./faces";
+import { layoutBox, layoutText, PAD, splitLines, type Layout } from "./layout";
+import { boldRanges, isBoldAt, normalizeBold, type Range } from "./runs";
 
-export { layoutText, PAD, splitLines, type Layout };
+export { layoutBox, layoutText, PAD, splitLines, type Layout };
 import { NM_PREFIX, type RGB, type TextBox, type Weight } from "./model";
 
 export const fmt = (n: number) => {
@@ -14,36 +15,58 @@ export const fmt = (n: number) => {
 };
 const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
 
-export function appearanceStream(layout: Layout, face: Face, size: number, color: RGB): string {
+/**
+ * The text of a box. Glyph ids are per font, so a line that mixes weights switches font (Tf)
+ * between its runs. `fallback`: the font set at the start when the box has no glyph at all.
+ */
+export function appearanceStream(layout: Layout, faces: Faces, size: number, color: RGB, fallback: Weight = "regular"): string {
+  const first = layout.lines.find((l) => l.gids.length > 0);
+  let weight: Weight = first ? (first.bold[0] ? "semibold" : "regular") : fallback;
   const ops = [
     "q",
     "BT",
-    `/${face.resName} ${fmt(size)} Tf`,
+    `/${RES_NAME[weight]} ${fmt(size)} Tf`,
     `${color.map(fmt).join(" ")} rg`,
     "0 Tc 100 Tz 0 Tr",
     `${fmt(PAD)} ${fmt(layout.firstBaseline)} Td`,
     `${fmt(layout.lineHeight)} TL`,
   ];
   // TJ numbers are thousandths of an em, positive pulls the next glyph left
-  const adjust = fmt((-layout.trackDelta / face.ttf.unitsPerEm) * 1000);
-  layout.lines.forEach((line, i) => {
-    if (i > 0) ops.push("T*");
-    if (!line.gids.length) return;
-    if (!line.tracked.includes(true)) {
-      ops.push(`<${line.gids.map(hex4).join("")}> Tj`);
+  const adjust = fmt((-layout.trackDelta / faces.regular.ttf.unitsPerEm) * 1000);
+  /** shows gids[from, to), all of one font */
+  const show = (line: Layout["lines"][number], from: number, to: number) => {
+    const gids = line.gids.slice(from, to);
+    const tracked = line.tracked.slice(from, to);
+    if (!tracked.includes(true)) {
+      ops.push(`<${gids.map(hex4).join("")}> Tj`);
       return;
     }
     const parts: string[] = [];
     let run = "";
-    line.gids.forEach((gid, k) => {
+    gids.forEach((gid, k) => {
       run += hex4(gid);
-      if (line.tracked[k]) {
+      if (tracked[k]) {
         parts.push(`<${run}>`, adjust);
         run = "";
       }
     });
     if (run) parts.push(`<${run}>`);
     ops.push(`[${parts.join(" ")}] TJ`);
+  };
+  layout.lines.forEach((line, i) => {
+    if (i > 0) ops.push("T*");
+    let from = 0;
+    while (from < line.gids.length) {
+      let to = from + 1;
+      while (to < line.gids.length && line.bold[to] === line.bold[from]) to++;
+      const w: Weight = line.bold[from] ? "semibold" : "regular";
+      if (w !== weight) {
+        weight = w;
+        ops.push(`/${RES_NAME[w]} ${fmt(size)} Tf`);
+      }
+      show(line, from, to);
+      from = to;
+    }
   });
   ops.push("ET", "Q");
   return ops.join("\n") + "\n";
@@ -132,6 +155,25 @@ export function locateFreeText(doc: mupdf.PDFDocument, id: string): LocatedFreeT
 /** Private key holding a box's Hangul letter spacing (em), so a re-layout keeps it. */
 const TRACKING_KEY = "TypenoteTracking";
 
+/** Private key holding the SemiBold parts of a box that mixes weights: [start end start end …] in its text. */
+const BOLD_KEY = "TypenoteBold";
+
+function readBold(annot: mupdf.PDFObject): Range[] | undefined {
+  const arr = annot.get(BOLD_KEY);
+  if (!arr.isArray()) return undefined;
+  const out: Range[] = [];
+  for (let i = 0; i + 1 < arr.length; i += 2) out.push([Math.round(arr.get(i).asNumber()), Math.round(arr.get(i + 1).asNumber())]);
+  return out;
+}
+
+/** Text, weight and bold parts of an app FreeText as stored (/Contents, /DA, the bold key). */
+function readStyled(annot: mupdf.PDFObject, da: { weight: Weight }): { text: string; weight: Weight; bold?: Range[] } {
+  const text = contentsText(annot);
+  const bold = readBold(annot);
+  if (!bold) return { text, weight: da.weight };
+  return { text, ...normalizeBold(text, bold, da.weight) };
+}
+
 const contentsText = (annot: mupdf.PDFObject) => (annot.get("Contents").isString() ? annot.get("Contents").asString() : "").replace(/\r\n?/g, "\n");
 
 /** All app text boxes, as the UI model. */
@@ -158,9 +200,8 @@ export function readTextBoxes(doc: mupdf.PDFDocument): TextBox[] {
       page,
       x: rect[0],
       y: rect[1],
-      text: contentsText(annot),
+      ...readStyled(annot, da),
       size: da.size,
-      weight: da.weight,
       color: da.color,
       ...(tracking ? { tracking } : {}),
       objNum: annot.asIndirect(),
@@ -175,7 +216,13 @@ export function usedCodepoints(doc: mupdf.PDFDocument): Record<Weight, Set<numbe
   for (const { annot } of locateAppFreeTexts(doc)) {
     const da = parseDA(annot.get("DA").isString() ? annot.get("DA").asString() : "");
     if (!da) continue;
-    for (const ch of contentsText(annot).replace(/\n/g, "")) sets[da.weight].add(ch.codePointAt(0)!);
+    const styled = readStyled(annot, da);
+    const ranges = boldRanges(styled);
+    let i = 0;
+    for (const ch of styled.text) {
+      if (ch !== "\n") sets[isBoldAt(ranges, i) ? "semibold" : "regular"].add(ch.codePointAt(0)!);
+      i += ch.length;
+    }
   }
   return sets;
 }
@@ -184,11 +231,23 @@ export function usedCodepoints(doc: mupdf.PDFDocument): Record<Weight, Set<numbe
 export function findSharedFonts(doc: mupdf.PDFDocument): Partial<Record<Weight, mupdf.PDFObject>> {
   const out: Partial<Record<Weight, mupdf.PDFObject>> = {};
   for (const { annot } of locateAppFreeTexts(doc)) {
-    const da = parseDA(annot.get("DA").isString() ? annot.get("DA").asString() : "");
-    const font = da && normalAppearance(annot)?.get("Resources", "Font", da.resName);
-    if (da && font?.isIndirect()) out[da.weight] ??= font;
+    const fonts = normalAppearance(annot)?.get("Resources", "Font");
+    if (!fonts?.isDictionary()) continue;
+    for (const weight of ["regular", "semibold"] as const) {
+      const font = fonts.get(RES_NAME[weight]);
+      if (font.isIndirect()) out[weight] ??= font;
+    }
   }
   return out;
+}
+
+/** The weights a box draws with (its own weight when it has no text). */
+export function weightsUsed(box: { text: string; weight: Weight; bold?: Range[] }): Weight[] {
+  if (!box.bold) return [box.weight];
+  const ranges = boldRanges(box);
+  const out = new Set<Weight>();
+  for (let i = 0; i < box.text.length; i++) if (box.text[i] !== "\n") out.add(isBoldAt(ranges, i) ? "semibold" : "regular");
+  return out.size ? [...out] : [box.weight];
 }
 
 /**
@@ -197,13 +256,22 @@ export function findSharedFonts(doc: mupdf.PDFDocument): Partial<Record<Weight, 
  */
 export function writeFreeText(
   doc: mupdf.PDFDocument,
-  face: Face,
-  type0: mupdf.PDFObject,
-  box: TextBox,
+  faces: Faces,
+  /** the shared Type0 font of each weight the box uses */
+  fonts: Partial<Record<Weight, mupdf.PDFObject>>,
+  input: TextBox,
   existing?: mupdf.PDFObject,
 ): { annot: mupdf.PDFObject; missing: string[] } {
+  const box: TextBox = { ...input, bold: undefined, ...normalizeBold(input.text, boldRanges(input), input.weight) };
   const tracking = box.tracking ?? 0;
-  const layout = layoutText(box.text, face, box.size, tracking);
+  const layout = layoutBox(box, faces);
+  const used = weightsUsed(box);
+  const fontRes: Record<string, mupdf.PDFObject> = {};
+  for (const w of used) {
+    if (!fonts[w]) throw new Error(`no ${w} font object`);
+    fontRes[RES_NAME[w]] = fonts[w];
+  }
+  const bold = box.bold?.flat();
   const page = doc.loadPage(box.page);
   const ctm = page.getTransform();
   const pageObj = page.getObject();
@@ -212,13 +280,13 @@ export function writeFreeText(
   const rotation = rotate.isNull() ? 0 : ((rotate.asNumber() % 360) + 360) % 360;
   const rect = pageRectToUser(ctm, [box.x, box.y, box.x + layout.width, box.y + layout.height]);
   const matrix = uprightFormMatrix(ctm);
-  const content = appearanceStream(layout, face, box.size, box.color);
+  const content = appearanceStream(layout, faces, box.size, box.color, box.weight);
   const formDict = {
     BBox: [0, 0, layout.width, layout.height],
     Matrix: matrix,
-    Resources: { Font: { [face.resName]: type0 } },
+    Resources: { Font: fontRes },
   };
-  const da = `/${face.resName} ${fmt(box.size)} Tf ${box.color.map(fmt).join(" ")} rg`;
+  const da = `/${RES_NAME[box.weight]} ${fmt(box.size)} Tf ${box.color.map(fmt).join(" ")} rg`;
   const contents = doc.newByteString(utf16beWithBOM(splitLines(box.text).join("\r")));
   const now = pdfDate();
 
@@ -234,6 +302,8 @@ export function writeFreeText(
     else existing.delete("Rotate");
     if (tracking) existing.put(TRACKING_KEY, tracking);
     else existing.delete(TRACKING_KEY);
+    if (bold) existing.put(BOLD_KEY, bold);
+    else existing.delete(BOLD_KEY);
     return { annot: existing, missing: layout.missing };
   }
 
@@ -255,6 +325,7 @@ export function writeFreeText(
   };
   if (rotation) dict.Rotate = rotation;
   if (tracking) dict[TRACKING_KEY] = tracking;
+  if (bold) dict[BOLD_KEY] = bold;
   const annot = doc.addObject(dict);
   let annots = pageObj.get("Annots");
   if (annots.isNull()) {

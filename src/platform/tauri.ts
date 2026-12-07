@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { baseName, isPdfName, SaveError, type ChosenFile, type FileStamp, type OpenedFile, type Platform, type SaveErrorKind } from "./types";
+import { baseName, isPdfName, SaveError, type ChosenFile, type FileStamp, type OpenedFile, type OpenRequest, type Platform, type SaveErrorKind, type TabDrop } from "./types";
 
 async function readPath(path: string): Promise<OpenedFile> {
   const stamp = await invoke<FileStamp>("file_stamp", { path });
@@ -55,11 +55,11 @@ export const tauriPlatform: Platform = {
     );
   },
   onOpenRequest(cb) {
-    // the host keeps the files until asked (launch_paths), and pings when more arrive
+    // the host keeps this window's requests until asked (open_requests), and pings when more arrive
     let active = true;
     const take = () =>
-      void invoke<string[]>("launch_paths").then((paths) => {
-        if (active) for (const path of paths) cb(path);
+      void invoke<OpenRequest[]>("open_requests").then((requests) => {
+        if (active) for (const r of requests) cb(r);
       });
     const stop = subscribe(async () => {
       const unlisten = await getCurrentWebviewWindow().listen("open-request", take);
@@ -70,6 +70,14 @@ export const tauriPlatform: Platform = {
       active = false;
       stop();
     };
+  },
+  setOpenFiles(paths) {
+    void invoke("set_open_files", { paths });
+  },
+  claimPaths: (paths) => invoke<string[]>("claim_paths", { paths }),
+  dropTab: (request, allowNew, at) => invoke<TabDrop>("drop_tab", { request, allowNew, at: at ?? null }),
+  closeWindow() {
+    void getCurrentWindow().destroy();
   },
   recentFiles: () => invoke<string[]>("recent_files"),
   addRecentFile: (path) => invoke<string[]>("add_recent_file", { path }),

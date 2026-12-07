@@ -29,7 +29,7 @@ Acrobat에서 한글 FreeText가 깨지는 문제를 피하기 위한, 텍스트
 - pdf-lib
 - Electron
 - synthetic bold, 시스템 폰트에 의존하는 렌더링
-- 범위 밖 기능 추가: 손글씨, 도형, 팝업 메모, 페이지 편집, OCR, 동기화, 상자 내부 부분 서식, 자동 줄바꿈 박스
+- 범위 밖 기능 추가: 손글씨, 도형, 팝업 메모, 페이지 편집, OCR, 동기화, 상자 내부 부분 서식(일부만 굵게는 됨. 크기와 색은 상자 단위), 자동 줄바꿈 박스
 
 ## Phase 0에서 확인된 구현 규칙 (mupdf 1.28.1, harfbuzzjs 1.6.4 기준, 근거는 spike/REPORT.md)
 - **앱 FreeText에는 PDFAnnotation setter(`setRect`, `setContents`, `setColor` 등) 사용 금지.** 호출 후 `update()`하면 MuPDF가 AP를 Helv/Batang으로 재생성한다. 이동, 수정, 삭제는 raw `PDFObject.put`/`writeStream`으로만 한다. raw 수정은 `page.update()`/`annot.update()`를 거쳐도 AP가 유지된다.
@@ -46,10 +46,10 @@ Acrobat에서 한글 FreeText가 깨지는 문제를 피하기 위한, 텍스트
 - 폰트 subset은 편집할 때마다 문서 전체에서 쓰인 글자의 합집합으로 같은 객체에 다시 쓴다. 글리프 집합이 같으면(subset 태그가 같으면) 건드리지 않는다.
 - worker는 저장한 직후 그 바이트로 문서를 다시 연다. 그래야 다음 incremental 저장이 그 위에 이어 붙는다. 디스크에는 항상 파일 전체를 temp 파일에 쓰고 rename한다(`write_pdf`).
 - UI 쪽 문서 상태, 변경 여부, 자동 저장(3초), 잠김 재시도(10초), 충돌 처리는 `src/doc/DocStore.ts`가 맡는다. 연 뒤에 디스크 파일이 바뀌면(크기나 수정 시각) 충돌로 보고 자동 저장을 멈춘다.
-- dev 빌드에만 `window.__typenote`(`store`, `addTestBox()`)가 있다. `tools/`의 시나리오 스크립트가 쓴다.
+- dev 빌드에만 `window.__typenote`(`store`, `tabs`, `addTestBox()`, `openPath()`, `openPaths()`, `detachTab()`)가 있다. `tools/`의 시나리오 스크립트가 쓴다.
 
 ## 텍스트 상자 UI 구조 (Phase 3)
-- 앱 FreeText는 base 비트맵에서 숨기고 HTML overlay(`src/annot/TextLayer.tsx`)로 그린다. overlay의 상자 크기와 줄 위치는 **반드시 엔진의 `layoutText`(`src/pdf/engine/layout.ts`)와 `textCss`(`src/annot/style.ts`)로 계산**한다. DOM으로 측정하지 않는다. 그래야 AP와 일치한다(실측 차이 ≤2 device px, `tools/overlay-test.mjs`).
+- 앱 FreeText는 base 비트맵에서 숨기고 HTML overlay(`src/annot/TextLayer.tsx`)로 그린다. overlay의 상자 크기와 줄 위치는 **반드시 엔진의 `layoutBox`(`src/pdf/engine/layout.ts`. 한 굵기면 `layoutText`와 같음)와 `textCss`(`src/annot/style.ts`)로 계산**한다. DOM으로 측정하지 않는다. 그래야 AP와 일치한다(실측 차이 ≤2 device px, `tools/overlay-test.mjs`).
 - 메인 스레드 코드는 mupdf를 import하지 않는다. 메인에서 쓰는 엔진 모듈(`layout.ts`, `faces.ts`, `ttf.ts`, `model.ts`)은 mupdf에 의존하지 않게 유지한다.
 - 편집은 `DocStore`에서 즉시 반영된다(optimistic). undo/redo도 `DocStore`가 맡는다(`record`, `merge` 옵션). UI는 `putTextBox`/`deleteTextBox`만 부른다.
 - 키 처리 순서: 텍스트 도구(`useTextTool`, window **capture**)가 먼저 보고, 처리한 키는 `preventDefault`한다. 뷰어의 쪽 이동(window bubble)은 `defaultPrevented`이면 무시한다. 도구 단축키는 `e.code`(KeyT, KeyV)로 판별한다(한글 자판에서도 동작하도록).
@@ -68,7 +68,7 @@ Acrobat에서 한글 FreeText가 깨지는 문제를 피하기 위한, 텍스트
 - 실제 앱 시나리오는 `tools/highlight-test.mjs`, overlay와 AP 비교는 `tools/highlight-compare.mjs`로 돌린다.
 
 ## 탭, 호환성, 배포 (Phase 5와 이후 피드백)
-- **창은 하나, 문서마다 탭 하나.** `tauri-plugin-single-instance`(반드시 첫 번째 플러그인)가 두 번째 실행의 명령줄을 첫 프로세스로 넘기면 `src-tauri/src/launch.rs`가 열 파일을 쌓아 두고 main 창에 `open-request` 신호를 보낸다. 프런트는 `launch_paths`로 한 번에 가져가서 순서대로 연다(동시에 열면 탭 순서가 섞인다). 대화상자와 끌어 놓기로 고른 여러 파일(`ChosenFile`)은 파일 이름 자연 정렬 후 같은 큐(`App.tsx`의 `enqueue`)로 연다.
+- **프로세스는 하나, 문서마다 탭 하나, 창은 여러 개일 수 있다**(아래 "창 여러 개" 절). `tauri-plugin-single-instance`(반드시 첫 번째 플러그인)가 두 번째 실행의 명령줄을 첫 프로세스로 넘기면 `src-tauri/src/launch.rs`가 `wins::open_from_outside`로 넘기고, 받을 창에 `open-request` 신호가 간다. 프런트는 `open_requests`로 한 번에 가져가서 순서대로 연다(동시에 열면 탭 순서가 섞인다). 대화상자와 끌어 놓기로 고른 여러 파일(`ChosenFile`)은 파일 이름 자연 정렬 후 같은 큐(`App.tsx`의 `enqueue`)로 연다.
 - 탭은 `src/doc/Tabs.ts`. **탭마다 자기 `PdfClient`(worker)와 `DocStore`**를 가진다. 탭을 끌어서 순서를 바꾸는 `TabBar`는 pointermove/up을 **window에서** 받는다(순서가 바뀌면 React가 노드를 옮겨 pointer capture가 풀린다). 탭을 닫으면 worker를 terminate해서 WASM 메모리를 돌려받는다. 같은 파일 판별은 `pathKey`(소문자, 역슬래시). 탭은 문서가 열린 뒤에만 목록에 들어간다.
 - `src/App.tsx`는 탭, 열기, 닫기, 창 단축키(Ctrl+O/W/Tab/PageUp/PageDown)만 맡고, 보이는 탭의 화면은 `src/DocumentView.tsx`(key = 탭 id)가 그린다. 탭을 바꾸면 DocumentView가 다시 마운트되므로 탭의 쪽과 배율은 `tab.view`에, 입력 중인 글자는 `tab.flush`(= `tt.commit`)로 넘기기 전에 확정한다. 창 제목은 DocumentView가 정한다(탭의 DocStore host의 `setTitle`은 아무것도 안 함).
 - **dev 빌드는 identifier에 `.dev`를 붙인다**(`main.rs`). 설치된 앱과 single-instance 잠금, settings.json(최근 파일), WebView2 데이터를 공유하지 않게 하기 위해서다. 테스트 도구는 자기가 띄운 프로세스만 종료한다(`taskkill /IM` 금지: 사용자가 쓰는 앱까지 죽는다). release 빌드는 설치된 앱과 identifier가 같으므로, 사용자가 앱을 쓰는 중에는 release exe를 실행하지 않는다.
@@ -84,7 +84,22 @@ Acrobat에서 한글 FreeText가 깨지는 문제를 피하기 위한, 텍스트
 - **문서 스크롤바**: `src/viewer/DocScrollbar.tsx`. 네이티브 세로 스크롤바는 숨긴다(`::-webkit-scrollbar` width 0, 가로는 그대로). 휠은 `.viewer`에서 받아서 스크롤바 위에서도 쪽을 넘긴다.
 - 쪽 위에 뜨는 막대들은 `useKeepInside`(`src/annot/floating.ts`)로 쪽 안에 들어오게 밀고, `.content`는 `overflow: clip`이라 무엇이 삐져나와도 가로 스크롤이 생기지 않는다.
 - 선택·하이라이트 도구의 I자 커서는 worker `textLines`(글자 줄 bbox) + `useTextLines`로 pointermove에서 정한다. CSS에 고정 `cursor: text`를 두지 않는다.
-- 텍스트 상자: 윤곽선(`.tbox-edge`)은 텍스트 도구에서도 이동 손잡이이고, 상자 안을 클릭하면 `caretIndexAt`로 클릭한 위치에 커서를 놓는다. 편집 중인 textarea에서는 layer의 mousedown preventDefault를 하지 않는다(그래야 클릭으로 커서가 옮겨진다).
+- 텍스트 상자: 윤곽선(`.tbox-edge`)은 텍스트 도구에서도 이동 손잡이이고, 상자 안을 클릭하면 `caretIndexAt`로 클릭한 위치에 커서를 놓는다. 편집 중인 textarea의 클릭과 끌기는 `BoxEditor`가 직접 처리한다(아래 "부분 굵게" 절).
+
+## 부분 굵게, 스와치, 창 여러 개 (사용자 요청)
+- **부분 굵게**: 상자는 `weight`에 더해 `bold?: Range[]`(`\n` 줄바꿈 기준 UTF-16 [start, end))를 가진다. 범위 계산은 `src/pdf/engine/runs.ts`(순수 함수)에 모여 있다. **`bold`는 굵기가 실제로 섞였을 때만 있다**(`normalizeBold`: 전부 굵으면 `weight: "semibold"`, 전혀 없으면 `"regular"`, 섞이면 `"regular"` + 범위). annot에는 `/TypenoteBold [s e s e …]`로 저장하고 섞이지 않으면 키를 지운다.
+  - AP: run이 바뀔 때마다 `/PR size Tf` ↔ `/PS size Tf`. GID와 advance는 run의 폰트 것을 쓴다. Form `/Resources /Font`에는 쓰인 weight만 넣고, subset용 글자 집합(`usedCodepoints`)도 글자별 weight로 나눈다. 두 폰트는 UPM과 hhea가 같아서 줄 높이는 하나다.
+  - `layoutBox(box, faces)`가 섞인 굵기를 처리한다. `caretIndexAt(layout, x, y)`, `caretPoint`, `selectionSpans`, `wordAt`, `lineAt`는 layout만 받는다.
+  - **편집기**(`TextLayer.tsx`의 `BoxEditor`): `<textarea>`는 키와 IME만 받고 글자·커서·선택이 모두 투명하다. 보이는 것은 형제 `div.tbox-rich`가 엔진 레이아웃으로 그린다(굵기별 span, 선택 사각형, 깜박이는 커서, 조합 중 밑줄). textarea는 글꼴이 하나라서 섞인 굵기를 그릴 수 없기 때문이다. 클릭, 끌기, 더블클릭(단어), 트리플클릭(줄), Shift+클릭은 `caretIndexAt`로 위치를 구해 `setSelectionRange`한다. 조합 중에 클릭하면 blur로 조합을 끝낸다.
+  - Ctrl+B 대상은 `useTextTool`의 `boldTarget()` 순서다: 선택 범위 → 커서(다음에 입력할 글자, `typingRef`) → 선택된 상자 → 도구 기본값. 범위는 일부만 굵으면 전부 굵게, 전부 굵을 때만 푼다(`allBold`, 줄바꿈은 세지 않음). **선택은 단축키를 처리하는 순간 textarea에서 직접 읽는다**(`liveSel`). `selectionchange`가 키 입력보다 늦게 와서 state의 선택은 한 박자 낡을 수 있다. 입력 굵기 예약은 커서가 그 자리(`at`)에서 이어질 때만 쓰인다.
+  - 글자 변경은 `textChange(prev, next, caret)`로 한 구간 교체로 보고 `spliceBold`로 범위를 민다. 새 글자는 바로 앞 글자의 굵기를 따른다(`boldForTyping`).
+- **스와치**: 텍스트와 하이라이트 각각 5개(`src/annot/palette.ts`, `Swatches.tsx`). 처음 값은 `COLOR_PRESETS`(마지막이 흰색)와 `HIGHLIGHT_COLORS`다. 컬러 휠(`input[type=color]`)은 **지금 고른 스와치의 색을 바꾸는 용도**다. 값이 어느 스와치와도 같지 않으면 꺼져 있다. 휠을 여는 동안은 처음 고른 스와치 번호를 붙잡아 둔다(색이 바뀌면서 다른 스와치와 같아져도 대상이 바뀌지 않게). 저장은 WebView `localStorage["typenote.palette"]`이고(settings.json 아님), 다른 창은 `storage` 이벤트로 따라온다. 스와치 버튼 이름은 `Color 1`~`Color 5`다(색 이름은 바뀔 수 있어서).
+- **선택 도구의 Copy 버튼과 Copied 표시는 없다.** 복사는 Ctrl+C뿐이다(`useTextSelection`).
+- **창 여러 개**: `src-tauri/src/wins.rs`가 창별로 최근 포커스 순서, 열린 파일, 아직 가져가지 않은 열기 요청(`OpenRequest {path, view?}`)을 가진다. 밖에서 연 파일은 이미 열린 창이 있으면 그 창, 없으면 **마지막으로 포커스된 창**으로 간다. 프런트는 탭 목록이 바뀔 때마다 `set_open_files`로 알리고, 직접 열기 전에 `claim_paths`로 다른 창에 열려 있는지 묻는다(열려 있으면 그 창이 앞으로 온다).
+  - 탭 떼기: `TabBar`가 탭 띠에서 `DETACH_PX`(28) 넘게 벗어나면 `.tab.detaching` + `.tab-ghost`로 보여 주고, 그 상태에서 놓으면 `App.tsx`의 `detachTab`을 부른다. 순서는 입력 확정 → 변경이 있으면 저장(실패하면 중단) → `drop_tab` → 결과가 `none`이 아니면 탭 닫기 → 탭이 없어진 창은 닫기. undo 기록은 넘어가지 않는다.
+  - `drop_tab`은 놓은 화면 좌표(없으면 `cursor_position()`)가 다른 창의 탭 띠(위 40px, 빈 창이면 창 전체)면 그 창에 요청을 넣고, 아니면 `allowNew`일 때 `WebviewWindowBuilder::from_config`로 새 창(`w{n}`)을 그 자리에 만든다. 창의 유일한 탭은 `allowNew = false`라서 합치기만 된다.
+  - capability는 `"windows": ["*"]`다(새 창 label이 고정이 아님). 창 이벤트 `Focused(true)`와 `Destroyed`를 `main.rs`가 `wins`에 전한다.
+  - 시나리오는 `tools/window-test.mjs`(debug 빌드, 창마다 CDP 세션). 실행 중 창들이 포커스를 가져간다.
 
 ## 디자인
 - 다크 네이비 바탕에 빨강 포인트. 색과 크기 값은 `src/styles.css` 맨 위의 토큰(`--bg-0`~`--bg-5`, `--line`, `--text`~`--text-3`, `--red`…)으로만 쓴다. 빨강은 **지금 켜져 있거나 누를 것**에만 쓴다: 선택된 도구, 보이는 탭의 윗줄, 주 버튼, 하이라이트 선택선, 저장 안 된 점. **텍스트 상자의 점선·실선·커서는 남색**(`--navy-line`, 점선은 반투명 `--navy-dash`, 사용자 요청)이고 선은 `outline-offset`으로 글자에서 조금 띄운다(레이아웃은 그대로라 AP 일치에 영향 없음). 입력을 확정하면 상자 선택이 풀린다. 선택 도구로 고른 페이지 글자는 파랑이다. 페이지는 흰색 그대로 둔다(PDF 렌더와 하이라이트 Multiply가 흰 바탕을 전제로 한다).
@@ -106,7 +121,7 @@ Acrobat에서 한글 FreeText가 깨지는 문제를 피하기 위한, 텍스트
 - `spike/` Phase 0 Node 스크립트와 결과(`spike/out/`), `spike/REPORT.md`
 - `src/` 프런트엔드: `pdf/`(worker 셸, 세션, 클라이언트), `pdf/engine/`(FreeText, 폰트, subset, 저장 엔진), `doc/`(DocStore: 상태, undo, 저장), `annot/`(텍스트 상자와 하이라이트 overlay, 편집, 속성 바, 도구 상태), `viewer/`(한 쪽 레이아웃, 쪽 이동, 줌, 렌더 캐시), `platform/`(Tauri와 브라우저 대체 구현)
 - `tools/` 실제 WebView2 검증 도구(CDP 클라이언트, 실행 스크립트, 단계 파일과 생성기)
-- `src-tauri/` Rust 백엔드: `files.rs`(읽기, 원자적 쓰기, 잠김·충돌 판별, 실행 인자), `settings.rs`(settings.json, 최근 파일)
+- `src-tauri/` Rust 백엔드: `files.rs`(읽기, 원자적 쓰기, 잠김·충돌 판별, 실행 인자), `settings.rs`(settings.json, 최근 파일), `launch.rs`(두 번째 실행의 인자), `wins.rs`(창 목록, 열기 요청 배분, 탭 떼기)
 
 ## 실행
 - 앱: `npm run tauri dev`. Rust가 PATH에 없으면 `~/.cargo/bin`을 추가한다.

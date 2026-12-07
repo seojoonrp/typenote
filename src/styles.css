@@ -261,6 +261,28 @@ button.primary kbd {
   background: var(--bg-2);
 }
 
+/* dragged away from the strip: its place stays, faded, while a copy follows the pointer */
+.tab.detaching {
+  opacity: 0.35;
+  box-shadow: none;
+}
+
+.tab-ghost {
+  position: fixed;
+  z-index: 100;
+  flex: none;
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--bg-3);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+}
+
+.tab-ghost::before {
+  display: none;
+}
+
 /* a red line on top of the shown tab */
 .tab.active::before {
   content: "";
@@ -890,6 +912,8 @@ button.primary kbd {
   outline-offset: 2px;
 }
 
+/* The textarea takes the typing but shows nothing of its own (one font only): the text, the
+   selection and the caret are drawn in .tbox-rich under it, from the engine's layout. */
 .tbox-editor {
   position: absolute;
   margin: 0;
@@ -899,15 +923,56 @@ button.primary kbd {
   background: rgb(255 255 255 / 0.001);
   resize: none;
   overflow: hidden;
-  caret-color: var(--navy-line);
+  caret-color: transparent;
+  cursor: text;
   z-index: 2;
 }
 
 .tbox-editor::selection {
+  color: transparent;
+  background: transparent;
+}
+
+.tbox-rich {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tbox-sel {
+  position: absolute;
   background: rgb(36 53 127 / 0.22);
 }
 
-.tbox .notdef {
+/* the focus is in the bar (the size field): the selection stays, quieter */
+.tbox-sel.idle {
+  background: rgb(36 53 127 / 0.12);
+}
+
+.tbox-caret {
+  position: absolute;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--navy-line);
+  animation: tbox-caret-blink 1.06s steps(1) infinite;
+}
+
+@keyframes tbox-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* under the syllable the IME is still composing */
+.tbox-composing {
+  position: absolute;
+  height: 1px;
+  background: var(--navy-line);
+}
+
+.tbox .notdef,
+.tbox-rich .notdef {
   display: inline-block;
   width: 1em;
   text-align: center;
@@ -1101,29 +1166,6 @@ button.primary kbd {
 
 .selection-shape polygon {
   fill: rgb(56 120 255 / 0.3);
-}
-
-.copy-button {
-  position: absolute;
-  z-index: 4;
-  gap: 7px;
-  height: 32px;
-  padding: 0 10px 0 9px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-  background: var(--bg-3);
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
-  pointer-events: auto;
-}
-
-.copy-button:hover:not(:disabled) {
-  background: var(--bg-4);
-}
-
-.copy-button kbd {
-  font-weight: 400;
 }
 
 /* --- highlight overlay -------------------------------------------------------------- */

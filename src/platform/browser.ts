@@ -72,12 +72,21 @@ export const browserPlatform: Platform = {
       if (!active) return;
       const paths = launchFiles;
       launchFiles = [];
-      for (const path of paths) cb(path);
+      for (const path of paths) cb({ path });
     });
     return () => {
       active = false;
     };
   },
+  // one window only: nothing to tell, nowhere to drop a tab
+  setOpenFiles() {},
+  async claimPaths(paths) {
+    return paths;
+  },
+  async dropTab() {
+    return "none";
+  },
+  closeWindow() {},
   async recentFiles() {
     return loadRecent();
   },

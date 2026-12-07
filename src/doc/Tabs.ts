@@ -1,6 +1,6 @@
-// Open documents, one tab each, all in the one window. A tab has its own MuPDF worker (closing
-// the tab ends it and frees its memory) and DocStore, and remembers its page and zoom for when
-// it is shown again.
+// A window's open documents, one tab each. A tab has its own MuPDF worker (closing the tab ends
+// it and frees its memory) and DocStore, and remembers its page and zoom for when it is shown
+// again, or moved to another window (which opens the file anew at that page and zoom).
 import { PdfClient } from "../pdf/client";
 import type { ZoomMode } from "../viewer/Viewer";
 import { DocStore, type DocHost } from "./DocStore";

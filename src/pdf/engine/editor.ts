@@ -2,7 +2,7 @@
 // session and tests.
 import * as mupdf from "mupdf";
 import { createFontObjects, rewriteFontObjects, type FontKit } from "./fonts";
-import { findSharedFonts, locateFreeText, readTextBoxes, removeFreeText, usedCodepoints, writeFreeText } from "./freetext";
+import { findSharedFonts, locateFreeText, readTextBoxes, removeFreeText, usedCodepoints, weightsUsed, writeFreeText } from "./freetext";
 import { locateHighlight, readHighlights, removeHighlight, writeHighlight } from "./highlight";
 import { newBoxId, type Highlight, type HighlightInput, type TextBox, type TextBoxInput, type Weight } from "./model";
 
@@ -66,11 +66,12 @@ export class PdfEditor {
       pages.push(existing.page);
       existing = undefined;
     }
-    const face = kit.faces[box.weight];
-    // the appearance stream only needs the font object to exist: glyph ids come from the full
-    // font (RETAIN_GIDS), and the subset is brought up to date right after
-    this.fonts[box.weight] ??= createFontObjects(this.doc, kit, face, [...box.text].map((c) => c.codePointAt(0)!));
-    const { annot, missing } = writeFreeText(this.doc, face, this.fonts[box.weight]!, box, existing?.annot);
+    // the appearance stream only needs the font objects to exist: glyph ids come from the full
+    // font (RETAIN_GIDS), and the subsets are brought up to date right after
+    for (const w of weightsUsed(box)) {
+      this.fonts[w] ??= createFontObjects(this.doc, kit, kit.faces[w], [...box.text].map((c) => c.codePointAt(0)!));
+    }
+    const { annot, missing } = writeFreeText(this.doc, kit.faces, this.fonts, box, existing?.annot);
     this.syncFonts(kit);
     this.fontsStale = true;
     return { box: { ...box, objNum: annot.asIndirect() }, missing, pages };

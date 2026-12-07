@@ -36,6 +36,15 @@ export function initialView(): TabView {
   return { page: 0, mode: "fit-width", zoom: 1 };
 }
 
+/** The page and zoom a tab had in the window it was dragged out of (undefined if unusable). */
+export function parseView(v: unknown): TabView | undefined {
+  const p = v as Partial<TabView> | null | undefined;
+  if (!p || typeof p !== "object") return undefined;
+  if (typeof p.page !== "number" || !(p.page >= 0) || typeof p.zoom !== "number" || !(p.zoom > 0)) return undefined;
+  if (p.mode !== "fit-page" && p.mode !== "fit-width" && p.mode !== "custom") return undefined;
+  return { page: Math.floor(p.page), mode: p.mode, zoom: p.zoom };
+}
+
 function saveZoomPref(mode: ZoomMode, value: number) {
   try {
     localStorage.setItem(ZOOM_KEY, JSON.stringify({ mode, value }));
@@ -199,7 +208,7 @@ export function DocumentView({ tab, toolbarStart, notice }: Props) {
         {/* always present in the text tool, so selecting never reflows the toolbar (and the page);
             it edits the selected box or, with nothing selected, the tool defaults */}
         {tt.tool !== "select" && <span className="sep" />}
-        {tt.tool === "text" && <AttributeBar className="docked" value={tt.target} onChange={tt.setStyle} onStepSize={tt.stepSizeBy} />}
+        {tt.tool === "text" && <AttributeBar className="docked" value={tt.target} onChange={tt.setStyle} onStepSize={tt.stepSizeBy} bold={tt.bold} onToggleBold={tt.toggleBold} />}
         {tt.tool === "highlight" && <HighlightBar className="docked" value={ht.target} onChange={ht.setStyle} />}
         <span className="spacer" />
         <SaveStatus saving={state.saving} dirty={state.dirty} lastSave={state.lastSave} />

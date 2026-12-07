@@ -1,9 +1,10 @@
 // HTML overlay for the app's text boxes on the current page: shows them (the base bitmap hides
-// them), selects, drags, and edits in a textarea laid out exactly like the appearance stream.
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
+// them), selects, drags, and edits them in an editor laid out exactly like the appearance stream.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
 import type { Face, Faces } from "../pdf/engine/faces";
-import { caretIndexAt, layoutText, missingGlyphs } from "../pdf/engine/layout";
+import { caretIndexAt, caretPoint, layoutBox, lineAt, missingGlyphs, PAD, selectionSpans, wordAt } from "../pdf/engine/layout";
 import type { TextBox } from "../pdf/engine/model";
+import { boldRanges, boldRuns, type Styled } from "../pdf/engine/runs";
 import type { PageView } from "../viewer/Viewer";
 import { AttributeBar } from "./AttributeBar";
 import { textCss } from "./style";
@@ -32,6 +33,15 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
   const layerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const { bindEditor: bindTool } = tt;
+  /** the editor's textarea: here for giving the focus back, in the tool for reading the selection */
+  const bindEditor = useCallback(
+    (t: HTMLTextAreaElement | null) => {
+      editorRef.current = t;
+      bindTool(t);
+    },
+    [bindTool],
+  );
   const boxes = tt.textBoxes.filter((b) => b.page === page);
   const draft = tt.draft?.page === page ? tt.draft : null;
 
@@ -53,8 +63,7 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
   };
 
   /** The caret offset in `box`'s text nearest to a point on the page. */
-  const caretAt = (box: TextBox, p: { x: number; y: number }) =>
-    caretIndexAt(layoutText(box.text, faces[box.weight], box.size, box.tracking), faces[box.weight], box.size, p.x - box.x, p.y - box.y);
+  const caretAt = (box: TextBox, p: { x: number; y: number }) => caretIndexAt(layoutBox(box, faces), p.x - box.x, p.y - box.y);
 
   /**
    * Press on a box: select it and drag to move. A click without moving starts typing in the text
@@ -92,7 +101,7 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
   };
 
   const barBox: TextBox | null = draft ?? (tt.selected?.page === page && !drag ? tt.selected : null);
-  const barLayout = barBox && layoutText(barBox.text, faces[barBox.weight], barBox.size, barBox.tracking);
+  const barLayout = barBox && layoutBox(barBox, faces);
   let barTop = 0;
   let barAbove = true;
   if (barBox && barLayout) {
@@ -122,7 +131,7 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
           <BoxView
             key={box.id}
             box={box}
-            face={faces[box.weight]}
+            faces={faces}
             scale={scale}
             selected={box.id === tt.selected?.id}
             offset={drag?.id === box.id ? drag : null}
@@ -132,7 +141,7 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
           />
         ),
       )}
-      {draft && <BoxEditor ref={editorRef} draft={draft} face={faces[draft.weight]} scale={scale} onText={tt.setText} onCommit={tt.commit} />}
+      {draft && <BoxEditor ref={bindEditor} draft={draft} faces={faces} scale={scale} onText={tt.setText} onSelect={tt.setEditSelection} onCommit={tt.commit} />}
       {barBox && (
         <AttributeBar
           className="floating"
@@ -141,6 +150,8 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
           value={barBox}
           onChange={tt.setStyle}
           onStepSize={tt.stepSizeBy}
+          bold={tt.bold}
+          onToggleBold={tt.toggleBold}
           onDelete={() => tt.remove(barBox.id)}
           onDone={() => editorRef.current?.focus()}
         />
@@ -151,7 +162,7 @@ export function TextLayer({ view, tt, faces, onBackgroundPress, onBackgroundDoub
 
 type BoxViewProps = {
   box: TextBox;
-  face: Face;
+  faces: Faces;
   scale: number;
   selected: boolean;
   offset: { dx: number; dy: number } | null;
@@ -163,8 +174,8 @@ type BoxViewProps = {
 
 const EDGES = ["top", "right", "bottom", "left"] as const;
 
-function BoxView({ box, face, scale, selected, offset, onPointerDown, onEdgeDown, onDoubleClick }: BoxViewProps) {
-  const layout = useMemo(() => layoutText(box.text, face, box.size, box.tracking), [box.text, face, box.size, box.tracking]);
+function BoxView({ box, faces, scale, selected, offset, onPointerDown, onEdgeDown, onDoubleClick }: BoxViewProps) {
+  const layout = useMemo(() => layoutBox(box, faces), [box, faces]);
   return (
     <div
       className={`tbox${selected ? " selected" : ""}`}
@@ -182,11 +193,28 @@ function BoxView({ box, face, scale, selected, offset, onPointerDown, onEdgeDown
         onDoubleClick(e);
       }}
     >
-      {withNotdef(box.text, face)}
+      <StyledText box={box} faces={faces} />
       {EDGES.map((edge) => (
         <div key={edge} className={`tbox-edge ${edge}`} onPointerDown={onEdgeDown} onDoubleClick={(e) => e.stopPropagation()} />
       ))}
     </div>
+  );
+}
+
+/**
+ * A box's text: one weight (set on the box itself), or a span per run when it mixes weights.
+ * Each run uses its own font file, as in the appearance stream.
+ */
+function StyledText({ box, faces }: { box: Styled; faces: Faces }) {
+  if (!box.bold) return <>{withNotdef(box.text, faces[box.weight])}</>;
+  return (
+    <>
+      {boldRuns(box.text, boldRanges(box)).map((run) => (
+        <span key={run.start} style={{ fontWeight: run.bold ? 600 : 400 }}>
+          {withNotdef(run.text, faces[run.bold ? "semibold" : "regular"])}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -210,28 +238,126 @@ function withNotdef(text: string, face: Face) {
 type EditorProps = {
   ref: Ref<HTMLTextAreaElement>;
   draft: Draft;
-  face: Face;
+  faces: Faces;
   scale: number;
-  onText(text: string): void;
+  onText(text: string, caret: number): void;
+  onSelect(start: number, end: number): void;
   onCommit(): void;
 };
 
-function BoxEditor({ ref, draft, face, scale, onText, onCommit }: EditorProps) {
+type EditSel = { start: number; end: number; backward: boolean };
+
+/**
+ * The box being typed into. A textarea takes the keys (so the IME works as in any text field)
+ * but shows nothing: a textarea has one font, and a box may mix two with different advances.
+ * The text, the selection and the caret are drawn under it from the engine's layout, and clicks
+ * place the caret by that layout too.
+ */
+function BoxEditor({ ref, draft, faces, scale, onText, onSelect, onCommit }: EditorProps) {
   const own = useRef<HTMLTextAreaElement>(null);
-  const layout = layoutText(draft.text, face, draft.size, draft.tracking);
-  const missing = missingGlyphs(draft.text, face);
+  const layout = layoutBox(draft, faces);
+  const missing = missingGlyphs(draft.text, faces.regular);
+  const [sel, setSel] = useState<EditSel>({ start: 0, end: 0, backward: false });
+  const [focused, setFocused] = useState(true);
+  /** where the syllable being composed by the IME starts */
+  const [composing, setComposing] = useState<number | null>(null);
+  const live = useRef({ onSelect, layout, text: draft.text, scale, composing });
+  live.current = { onSelect, layout, text: draft.text, scale, composing };
+
+  /** Takes the textarea's selection (the only place it lives) for drawing and for Ctrl+B. */
+  const readSel = () => {
+    const t = own.current;
+    if (!t) return;
+    const next = { start: t.selectionStart, end: t.selectionEnd, backward: t.selectionDirection === "backward" };
+    setSel((old) => (old.start === next.start && old.end === next.end && old.backward === next.backward ? old : next));
+    live.current.onSelect(next.start, next.end);
+  };
 
   useLayoutEffect(() => {
     const t = own.current!;
     t.focus({ preventScroll: true });
     const at = Math.min(draft.caret ?? t.value.length, t.value.length);
     t.setSelectionRange(at, at);
+    readSel();
   }, [draft.id]); // eslint-disable-line react-hooks/exhaustive-deps -- once per box: the caret moves by itself afterwards
+
+  // arrow keys, Home/End, select all…: the textarea moves its selection, we follow
+  useEffect(() => {
+    const onChange = () => {
+      if (document.activeElement === own.current) readSel();
+    };
+    document.addEventListener("selectionchange", onChange);
+    return () => document.removeEventListener("selectionchange", onChange);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- readSel reads through refs
+
+  /** The text offset under a point of the window. */
+  const indexAt = (clientX: number, clientY: number) => {
+    const t = own.current!;
+    const r = t.getBoundingClientRect();
+    const css = r.width / t.offsetWidth; // a zoom gesture scales the page with CSS
+    const s = live.current.scale;
+    return caretIndexAt(live.current.layout, (clientX - r.left) / css / s, (clientY - r.top) / css / s);
+  };
+
+  /**
+   * Click: caret. Drag: selection. Double and triple click (and dragging on from them): words and
+   * lines. Shift extends. The textarea would do all this by its own single-font metrics.
+   */
+  const onMouseDown = (e: ReactMouseEvent<HTMLTextAreaElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const t = e.currentTarget;
+    if (live.current.composing !== null) t.blur(); // ends the composition, keeping its text
+    t.focus({ preventScroll: true });
+    const unit = e.detail >= 3 ? lineAt : e.detail === 2 ? wordAt : (_text: string, i: number): [number, number] => [i, i];
+    const at = indexAt(e.clientX, e.clientY);
+    const from = t.selectionDirection === "backward" ? t.selectionEnd : t.selectionStart;
+    const anchor: [number, number] = e.shiftKey ? [from, from] : unit(live.current.text, at);
+    const extend = (to: number) => {
+      const [a, b] = unit(live.current.text, to);
+      t.setSelectionRange(Math.min(anchor[0], a), Math.max(anchor[1], b), a < anchor[0] ? "backward" : "forward");
+      readSel();
+    };
+    extend(at);
+    const move = (ev: MouseEvent) => extend(indexAt(ev.clientX, ev.clientY));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
 
   // 1em of extra room so the caret and the character being composed never scroll the field
   const slack = draft.size;
+  const lineTop = (line: number) => (PAD + line * layout.lineHeight) * scale;
+  const caret = caretPoint(layout, sel.backward ? sel.start : sel.end);
+  const composed = composing !== null && sel.end > composing ? selectionSpans(layout, composing, sel.end) : [];
   return (
     <>
+      <div
+        className="tbox-rich"
+        aria-hidden
+        style={{
+          left: draft.x * scale,
+          top: draft.y * scale,
+          width: layout.width * scale,
+          height: layout.height * scale,
+          ...textCss(layout, draft, scale),
+        }}
+      >
+        {selectionSpans(layout, sel.start, sel.end).map((s) => (
+          <div key={s.line} className={`tbox-sel${focused ? "" : " idle"}`} style={{ left: s.x0 * scale, top: lineTop(s.line), width: (s.x1 - s.x0) * scale, height: layout.lineHeight * scale }} />
+        ))}
+        <StyledText box={draft} faces={faces} />
+        {composed.map((s) => (
+          <div key={s.line} className="tbox-composing" style={{ left: s.x0 * scale, top: lineTop(s.line) + (layout.ascent + draft.size * 0.14) * scale, width: (s.x1 - s.x0) * scale }} />
+        ))}
+        {focused && sel.start === sel.end && (
+          // keyed by its place: the blink starts over whenever the caret moves
+          <div key={`${caret.line}:${caret.x}`} className="tbox-caret" style={{ left: caret.x * scale, top: lineTop(caret.line), height: layout.lineHeight * scale }} />
+        )}
+      </div>
       <textarea
         ref={(t) => {
           own.current = t;
@@ -250,21 +376,34 @@ function BoxEditor({ ref, draft, face, scale, onText, onCommit }: EditorProps) {
           width: (layout.width + slack) * scale,
           height: layout.height * scale,
           ...textCss(layout, draft, scale),
+          color: "transparent",
         }}
-        onChange={(e) => onText(e.currentTarget.value)}
+        onChange={(e) => {
+          onText(e.currentTarget.value, e.currentTarget.selectionEnd);
+          readSel();
+        }}
         onKeyDown={(e) => {
           // never act on keys that belong to an IME composition (it would duplicate the last syllable)
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Escape") {
             e.preventDefault();
             onCommit();
-          }
+          } else setTimeout(readSel, 0); // once the key has moved the caret (selectionchange can lag)
         }}
+        onKeyUp={readSel}
+        onCompositionStart={(e) => setComposing(e.currentTarget.selectionStart)}
+        onCompositionEnd={() => setComposing(null)}
+        onFocus={() => {
+          setFocused(true);
+          readSel();
+        }}
+        onBlur={() => setFocused(false)}
         onScroll={(e) => {
           e.currentTarget.scrollTop = 0;
           e.currentTarget.scrollLeft = 0;
         }}
         onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={onMouseDown}
       />
       {missing.length > 0 && (
         <div className="glyph-warning" style={{ left: draft.x * scale, top: (draft.y + layout.height) * scale + 4 }}>
@@ -274,3 +413,4 @@ function BoxEditor({ ref, draft, face, scale, onText, onCommit }: EditorProps) {
     </>
   );
 }
+

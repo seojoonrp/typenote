@@ -1,5 +1,5 @@
 // Writes a CDP step file (for run-app.ps1) that drives the text box UI with real input events:
-// typing, Korean IME composition, select/drag/nudge, styles, undo/redo, rotated page.
+// typing, Korean IME composition, select/drag/nudge, styles, bold parts, undo/redo, rotated page.
 // Needs the dev hook window.__typenote (dev builds only) and a PDF with a /Rotate 90 page 2
 // (spike/out/test.pdf).
 //   node tools/text-test.mjs <work dir>
@@ -25,16 +25,46 @@ window.__el = (sel) => { const b = document.querySelector(sel).getBoundingClient
 window.__s = () => {
   const s = __typenote.store.getState();
   return {
-    boxes: s.textBoxes.map((b) => ({ p: b.page, x: +b.x.toFixed(1), y: +b.y.toFixed(1), t: b.text, size: b.size, w: b.weight[0], c: b.color.map((v) => +v.toFixed(2)) })),
+    boxes: s.textBoxes.map((b) => ({ p: b.page, x: +b.x.toFixed(1), y: +b.y.toFixed(1), t: b.text, size: b.size, w: b.weight[0], b: b.bold, c: b.color.map((v) => +v.toFixed(2)) })),
     undo: s.canUndo, redo: s.canRedo, dirty: s.dirty,
     active: document.activeElement?.tagName, editing: !!document.querySelector('.tbox-editor'),
     bar: !!document.querySelector('.attr-bar.floating'), warn: document.querySelector('.glyph-warning')?.textContent ?? null,
     page: document.querySelector('.pages')?.textContent,
   };
 };
+// the editor: the textarea's selection, the drawn runs (B: bold, r: regular), caret and selection
+window.__ed = () => {
+  const t = document.querySelector('.tbox-editor');
+  const rich = document.querySelector('.tbox-rich');
+  const caret = document.querySelector('.tbox-caret');
+  const r = rich?.getBoundingClientRect();
+  return {
+    sel: t && [t.selectionStart, t.selectionEnd],
+    runs: rich && [...rich.childNodes].filter((n) => n.nodeType === 3 || n.tagName === 'SPAN').map((n) => (n.nodeType === 1 && n.style.fontWeight === '600' ? 'B:' : 'r:') + n.textContent),
+    caretX: caret && +(caret.getBoundingClientRect().left - r.left).toFixed(1),
+    selected: document.querySelectorAll('.tbox-sel').length,
+    composing: document.querySelectorAll('.tbox-composing').length,
+    bOn: document.querySelector('.attr-bar.floating .weight')?.classList.contains('active') ?? null,
+  };
+};
+// a point in the editor: fraction fx of the width of the first n characters of its first run
+window.__edAt = (chars) => {
+  const rich = document.querySelector('.tbox-rich');
+  const range = document.createRange();
+  const walker = document.createTreeWalker(rich, NodeFilter.SHOW_TEXT);
+  let left = chars, node;
+  while ((node = walker.nextNode())) {
+    if (left <= node.length) break;
+    left -= node.length;
+  }
+  range.setStart(node, left); range.setEnd(node, left);
+  const r = range.getBoundingClientRect();
+  return [r.left, r.top + r.height / 2];
+};
 'ok'`;
 
 const st = (label) => ({ label, eval: "__s()" });
+const ed = (label) => ({ label, eval: "__ed()" });
 const type = (text) => ({ cmd: "Input.insertText", params: { text }, label: `type ${JSON.stringify(text)}` });
 const compose = (text) => ({ cmd: "Input.imeSetComposition", params: { text, selectionStart: text.length, selectionEnd: text.length }, label: `compose ${text}` });
 
@@ -98,7 +128,7 @@ const steps = [
   { click: "__box(0)", label: "select box 0" },
   { key: "b", mods: 2, label: "Ctrl+B" },
   { key: ".", mods: 2 | 8, label: "Ctrl+Shift+." },
-  { click: "__el('.attr-bar.floating .swatch[title=\"Blue\"]')", label: "blue swatch" },
+  { click: "__el('.attr-bar.floating .swatch[title=\"Color 2\"]')", label: "blue swatch" },
   { wait: 200 },
   st("D1 semibold, 14pt, blue"),
 
@@ -151,6 +181,55 @@ const steps = [
   { key: "Escape", label: "deselect" },
   { wait: 300 },
   { shot: `${dir}/text-p1.png` },
+
+  // K. bold parts: Ctrl+B on a selection, on a caret (what is typed next), on a mixed selection
+  { key: "t", label: "text tool" },
+  { click: "__pt(300, 560)", label: "new box" },
+  type("가나다 ABC"),
+  { key: "Home" },
+  { key: "ArrowRight", mods: 8 }, { key: "ArrowRight", mods: 8 },
+  { key: "b", mods: 2, label: "Ctrl+B on '가나'" },
+  ed("K1 runs B:가나 r:다 ABC, 1 selection rect, B on"),
+  { key: "End" },
+  ed("K2 caret at the end, B off (after a regular letter)"),
+  { key: "b", mods: 2, label: "Ctrl+B with a caret" },
+  compose("굵"),
+  ed("K3 composing 굵 in bold (underline 1), B on"),
+  type("굵"),
+  type("X"),
+  { key: "b", mods: 2, label: "Ctrl+B with a caret: back to regular" },
+  type("y"),
+  ed("K4 runs … r:다 ABC B:굵X r:y"),
+  // drag over 'ABC 굵' with the mouse (regular + bold): Ctrl+B makes all of it bold, again none
+  { drag: { from: "__edAt(4)", to: "__edAt(9)" }, label: "drag-select 'ABC 굵'" },
+  ed("K5 sel [4, 9]"),
+  { key: "b", mods: 2, label: "Ctrl+B on a mixed selection" },
+  ed("K6 'ABC 굵' all bold"),
+  { key: "b", mods: 2, label: "Ctrl+B on an all-bold selection" },
+  ed("K7 'ABC 굵' regular (X stays bold)"),
+  { click: "__edAt(1)", count: 2, label: "double-click the first word" },
+  ed("K8 sel [0, 3]"),
+  { click: "__edAt(6)", label: "click after 'AB': caret by the drawn glyphs" },
+  ed("K9 sel [6, 6]"),
+  { key: "Escape" },
+  { wait: 300 },
+  st("K10 committed: weight r, bold [[0,2],[9,10]]"),
+  // the whole box (select tool): mixed -> all bold -> regular
+  { key: "v", label: "select tool" },
+  { click: "__box(document.querySelectorAll('.tbox').length - 1)", label: "select the mixed box" },
+  { key: "b", mods: 2, label: "Ctrl+B on the box" },
+  { wait: 200 },
+  st("K11 last box semibold, no ranges"),
+  { key: "b", mods: 2, label: "Ctrl+B again" },
+  { wait: 200 },
+  st("K12 last box regular"),
+  { key: "z", mods: 2 }, { key: "z", mods: 2 },
+  { wait: 200 },
+  st("K13 two undos: mixed again"),
+  { key: "Escape", label: "deselect" },
+  { cmd: "Input.dispatchMouseEvent", params: { type: "mouseMoved", x: 5, y: 5 }, label: "mouse away" },
+  { wait: 300 },
+  { shot: `${dir}/text-bold.png` },
   { wait: 3500 },
   st("J autosaved (dirty false)"),
 ];

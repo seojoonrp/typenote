@@ -3,7 +3,10 @@ import type { Highlight, Quad, RGB } from "../pdf/engine/model";
 
 export type HighlightStyle = { color: RGB; opacity: number };
 
-/** cyan = the color used in the user's Acrobat highlights; yellow = Acrobat's usual default */
+/**
+ * The highlight swatches as they come; the user can change each (palette.ts).
+ * cyan = the color used in the user's Acrobat highlights; yellow = Acrobat's usual default
+ */
 export const HIGHLIGHT_COLORS: { name: string; color: RGB }[] = [
   { name: "Cyan", color: [0.219604, 0.898041, 1] },
   { name: "Yellow", color: [1, 0.819611, 0] },

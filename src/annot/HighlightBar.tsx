@@ -2,8 +2,8 @@
 import type { CSSProperties } from "react";
 import { Icon } from "../ui/Icon";
 import { useKeepInside } from "./floating";
-import { HIGHLIGHT_COLORS, type HighlightStyle } from "./highlightStyle";
-import { cssColor, hexToRgb, rgbToHex, sameColor } from "./style";
+import type { HighlightStyle } from "./highlightStyle";
+import { Swatches } from "./Swatches";
 
 type Props = {
   value: HighlightStyle;
@@ -18,24 +18,7 @@ export function HighlightBar({ value, onChange, onDelete, className, style }: Pr
   const ref = useKeepInside(style?.left);
   return (
     <div ref={ref} className={`attr-bar ${className ?? ""}`} style={style} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-      {HIGHLIGHT_COLORS.map((p) => (
-        <button
-          key={p.name}
-          className={`swatch${sameColor(p.color, value.color) ? " active" : ""}`}
-          style={{ background: cssColor(p.color) }}
-          title={p.name}
-          aria-label={p.name}
-          onClick={() => onChange({ color: p.color })}
-        />
-      ))}
-      <input
-        type="color"
-        className="picker"
-        title="Other color"
-        aria-label="Other color"
-        value={rgbToHex(value.color)}
-        onChange={(e) => onChange({ color: hexToRgb(e.currentTarget.value) }, "color")}
-      />
+      <Swatches kind="highlight" value={value.color} onChange={(color, merge) => onChange({ color }, merge)} />
       <span className="sep" />
       <input
         type="range"
